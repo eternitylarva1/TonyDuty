@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblySearchPaths>{HintPathFromItem};{TargetFrameworkDirectory};{RawFileName}</AssemblySearchPaths>
+    <DefaultItemExcludes>$(DefaultItemExcludes);artifacts/**;dist/**</DefaultItemExcludes>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <AssemblyName>TonyDuty</AssemblyName>
+    <Version>0.8.8</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="src\**\*.cs" />
+    <EmbeddedResource Include="assets\speech\defect-jokes.zhs.json" LogicalName="TonyDuty.DefectJokes.zhs.json" />
+    <EmbeddedResource Include="assets\tony\tony-head-preview.png" LogicalName="TonyDuty.TonyHead.png" />
+    <EmbeddedResource Include="assets\tony\tony-laugh.png" LogicalName="TonyDuty.TonyLaugh.png" />
+    <EmbeddedResource Include="assets\tony\tony-angry.png" LogicalName="TonyDuty.TonyAngry.png" />
+    <EmbeddedResource Include="assets\tony\tony-smirk.png" LogicalName="TonyDuty.TonySmirk.png" />
+    <EmbeddedResource Include="assets\tony\tony-disdain.png" LogicalName="TonyDuty.TonyDisdain.png" />
+    <EmbeddedResource Include="assets\tony\tony-surprised.png" LogicalName="TonyDuty.TonySurprised.png" />
+    <EmbeddedResource Include="assets\tony\tony-pout.png" LogicalName="TonyDuty.TonyPout.png" />
+    <EmbeddedResource Include="assets\sounds\spring.wav" LogicalName="TonyDuty.Sounds.Spring.wav" />
+    <EmbeddedResource Include="assets\sounds\elephant.wav" LogicalName="TonyDuty.Sounds.Elephant.wav" />
+    <EmbeddedResource Include="assets\sounds\metal-pipe.wav" LogicalName="TonyDuty.Sounds.MetalPipe.wav" />
+    <EmbeddedResource Include="assets\sounds\reserved\ice.wav" LogicalName="TonyDuty.Sounds.Ice.wav" />
+    <Reference Include="sts2"><HintPath>$(GameData)\sts2.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="GodotSharp"><HintPath>$(GameData)\GodotSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(GameData)\0Harmony.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <Target Name="CheckGameData" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(GameData)\sts2.dll') Or !Exists('$(GameData)\GodotSharp.dll') Or !Exists('$(GameData)\0Harmony.dll')" Text="Set GameData to the game data directory containing sts2.dll, GodotSharp.dll and 0Harmony.dll." />
+  </Target>
+</Project>
+

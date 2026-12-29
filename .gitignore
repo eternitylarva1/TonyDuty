@@ -1,0 +1,7 @@
+**/bin/
+**/obj/
+**/.sts2-test/
+**/mod/
+**/mod-deps/
+*.user
+.vs/
