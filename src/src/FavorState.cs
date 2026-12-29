@@ -1,8 +1,11 @@
 namespace TonyDuty;
 
+internal enum FavorTier { Blocked, Disappointed, Observing, Familiar, Favored }
+
 /// <summary>
 /// 好感度：0 到 100，起手 50，每局重置。
-/// 它不影响任何战斗数值，只决定他说什么话、用什么语气。
+/// 它不直接改战斗数值：只改他愿意怎么帮你/怎么整你、以及用什么语气。
+/// 五档：拉黑 ≤19 / 失望 20–39 / 观察 40–59 / 熟识 60–79 / 偏爱 ≥80。
 /// </summary>
 internal static class FavorState
 {
@@ -20,21 +23,68 @@ internal static class FavorState
 
     internal static int Value => Math.Clamp((int)MathF.Round(_value), Min, Max);
 
-    internal static string TierName => Value switch
+    internal static FavorTier Tier => TierOf(Value);
+
+    internal static FavorTier TierOf(int value) => value switch
     {
-        <= 19 => "拉黑",
-        <= 39 => "失望",
-        <= 59 => "观察",
-        <= 79 => "熟识",
+        <= 19 => FavorTier.Blocked,
+        <= 39 => FavorTier.Disappointed,
+        <= 59 => FavorTier.Observing,
+        <= 79 => FavorTier.Familiar,
+        _ => FavorTier.Favored
+    };
+
+    internal static string TierName => Tier switch
+    {
+        FavorTier.Blocked => "拉黑",
+        FavorTier.Disappointed => "失望",
+        FavorTier.Observing => "观察",
+        FavorTier.Familiar => "熟识",
         _ => "偏爱"
     };
 
-    /// <summary>每局开头都回到 50。上一局他记不记仇，看你怎么玩这一局。</summary>
+    internal static string TierNameOf(FavorTier tier) => tier switch
+    {
+        FavorTier.Blocked => "拉黑",
+        FavorTier.Disappointed => "失望",
+        FavorTier.Observing => "观察",
+        FavorTier.Familiar => "熟识",
+        _ => "偏爱"
+    };
+
+    /// <summary>事件选择偏好：高好感更愿意帮，低好感更愿意捣乱（只改权重，不改成功率与数值）。</summary>
+    internal static double HelpWeight => Tier switch
+    {
+        FavorTier.Blocked => 0.35,
+        FavorTier.Disappointed => 0.6,
+        FavorTier.Observing => 1.0,
+        FavorTier.Familiar => 1.5,
+        _ => 2.2
+    };
+
+    internal static double MischiefWeight => Tier switch
+    {
+        FavorTier.Blocked => 3.0,
+        FavorTier.Disappointed => 1.8,
+        FavorTier.Observing => 1.0,
+        FavorTier.Familiar => 0.7,
+        _ => 0.4
+    };
+
+    /// <summary>每局开头都回到 50。</summary>
     internal static void Reset()
     {
         _value = Start;
         _pending = 0;
         _lastCommentMs = 0;
+    }
+
+    /// <summary>DevConsole 用：直接设定好感值（0–100）。</summary>
+    internal static void SetValue(int value)
+    {
+        _value = Math.Clamp(value, Min, Max);
+        _pending = 0;
+        Godot.GD.Print($"[TonyDuty] favor set to {Value} ({TierName})");
     }
 
     /// <summary>加减好感度；攒够幅度、且他正好在上班，才开口说一句。</summary>
@@ -52,16 +102,32 @@ internal static class FavorState
         _lastCommentMs = now;
         bool big = MathF.Abs(_pending) >= CommentThreshold * 2f;
         _pending = 0;
-        TonySprite.SayKey(_value < Start
-            ? (big ? PetSpeech.FavorDownBig : PetSpeech.FavorDown)
-            : (big ? PetSpeech.FavorUpBig : PetSpeech.FavorUp));
+        // 按档位挑语气：关系越好越热情，越差越冷。
+        int tier = (int)Tier;
+        bool up = _value >= Start;
+        string key;
+        if (up) key = big ? (tier >= 2 ? PetSpeech.FavorUpBig : PetSpeech.FavorUp)
+                          : tier >= 4 ? PetSpeech.FavorUpFavored : tier >= 3 ? PetSpeech.FavorUpFamiliar : PetSpeech.FavorUp;
+        else key = big ? (tier <= 1 ? PetSpeech.FavorDownBig : PetSpeech.FavorDown)
+                       : tier <= 0 ? PetSpeech.FavorDownBlocked : tier <= 1 ? PetSpeech.FavorDownDisappointed : PetSpeech.FavorDown;
+        TonySprite.SayKey(key);
     }
 
-    /// <summary>回合结束时的随口一句，纯装饰，不改数值。</summary>
+    /// <summary>回合结束时的随口一句，纯装饰，不改数值。按档位 + 手牌/能量/回合挑。</summary>
     internal static void TryTurnComment(float chance)
     {
         if (!DutyState.IsOnDuty) return;
         if (Random.Shared.NextSingle() >= chance) return;
-        TonySprite.SayKey(Value <= 39 ? PetSpeech.TurnCommentLow : PetSpeech.TurnComment);
+        string[] pool = SpeechScenes.TurnPool(Tier);
+        try
+        {
+            var combat = MegaCrit.Sts2.Core.Combat.CombatManager.Instance;
+            var state = combat?.DebugOnlyGetState();
+            var me = state is null ? null : MegaCrit.Sts2.Core.Context.LocalContext.GetMe(state);
+            if (me?.PlayerCombatState is { } cs && Random.Shared.NextSingle() < 0.5f)
+                pool = SpeechScenes.UrgePool(cs.Hand.Cards.Count, cs.Energy, state!.RoundNumber);
+        }
+        catch { }
+        SpeechDirector.SayRandom("turn", pool);
     }
 }

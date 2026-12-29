@@ -27,6 +27,8 @@
     <Reference Include="sts2"><HintPath>$(GameData)\sts2.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="GodotSharp"><HintPath>$(GameData)\GodotSharp.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="0Harmony"><HintPath>$(GameData)\0Harmony.dll</HintPath><Private>false</Private></Reference>
+    <!-- BaseLib 只用于模组配置面板注册；运行期由 BaseLib mod 自己提供 dll，不进产物。 -->
+    <PackageReference Include="Alchyr.Sts2.BaseLib" Version="3.4.9" PrivateAssets="all" ExcludeAssets="runtime" />
   </ItemGroup>
   <Target Name="CheckGameData" BeforeTargets="ResolveAssemblyReferences">
     <Error Condition="!Exists('$(GameData)\sts2.dll') Or !Exists('$(GameData)\GodotSharp.dll') Or !Exists('$(GameData)\0Harmony.dll')" Text="Set GameData to the game data directory containing sts2.dll, GodotSharp.dll and 0Harmony.dll." />

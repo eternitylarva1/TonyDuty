@@ -38,6 +38,7 @@ public static class Main
     {
         ApplySupportedPatches();
         if (TestMode.IsOn) return;
+        TonyConfigBootstrap.TryRegister();
         TonySprite.AttachExistingRun();
         GD.Print("[TonyDuty] Loaded: interactive floating pet and expressive reactions. Voice assets pending.");
     }

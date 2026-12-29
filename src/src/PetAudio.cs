@@ -29,7 +29,8 @@ internal sealed class PetAudio : IDisposable
         if (_disposed || !GodotObject.IsInstanceValid(_player) || _player!.IsQueuedForDeletion()) return;
         try
         {
-            _player.VolumeLinear = PetAudioSettings.Volume * (LastSound == PetSound.MetalPipe ? 0.5f : 1f);
+            _player.VolumeLinear = PetAudioSettings.Volume * (LastSound == PetSound.MetalPipe ? 0.5f : 1f)
+                * Math.Clamp(TonySettings.VolumePercent, 0, 100) / 100f;
         }
         catch (Exception error) { WarnPlaybackOnce(error); }
     }

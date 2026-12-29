@@ -22,8 +22,15 @@ internal static class TonyReactions
         private static void Postfix(Creature __instance, int __state)
         {
             if (__instance.CurrentHp >= __state || !IsLocalPlayer(__instance)) return;
-            if (DutyState.IsOnDuty && FavorTracker.Roll(0.75f))
-                TonySprite.React(TonyExpression.Laugh);
+            if (DutyState.IsOnDuty)
+            {
+                // 掉血台词按伤害大小/来源挑；同时保留大笑表情。
+                int amount = __state - __instance.CurrentHp;
+                bool selfInflicted = __instance.CurrentHp >= __state;
+                string[] pool = SpeechScenes.HurtPool(selfInflicted, amount, __instance.CurrentHp);
+                if (SpeechDirector.SayRandom("hurt", pool))
+                    TonySprite.React(TonyExpression.Laugh);
+            }
             FavorTracker.OnPlayerHurt();
         }
     }

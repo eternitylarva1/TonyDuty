@@ -125,6 +125,19 @@ public static class TonySprite
         catch { }
     }
 
+    /// <summary>事件发生时让桌宠冲刺到事件区域（屏幕中央）。</summary>
+    internal static void SprintToEvent()
+    {
+        if (TestMode.IsOn) return;
+        try
+        {
+            if (NRun.Instance is { } run && GodotObject.IsInstanceValid(run)
+                && Active.TryGetValue(run, out Flight? flight))
+                flight.TriggerSprint();
+        }
+        catch { }
+    }
+
     private static readonly Dictionary<string, string> FxPaths = new(StringComparer.Ordinal)
     {
         ["gold"] = "ui/reward_screen/reward_icon_money.png",
@@ -372,12 +385,12 @@ public static class TonySprite
         private PetSpeechBubble? _speech;
         private Label? _favorLabel;
         private int _favorShown = int.MinValue;
+        private string _favorTierText = string.Empty;
+        private string _favorTooltipText = string.Empty;
         private PetJokeDeck? _jokes;
         private bool _jokeInProgress;
         private bool _jokeOfferSoundPending;
         private float _jokeOfferRemaining = NextJokeDelay();
-        private DutyEvent.Definition? _eventPending;
-        private float _eventRemaining = NextEventDelay();
         private readonly Queue<PetAsk> _askQueue = new();
         private PetAsk? _pendingAsk;
         private bool _askShowing;
@@ -402,6 +415,8 @@ public static class TonySprite
         private bool _positioned;
         private bool _fallAnchored;
         private bool _disposed;
+        private bool _sprintActive;
+        private Vector2 _sprintTarget;
         private DutyPhase _lastPhase = DutyPhase.OffDuty;
         private float _uiScale = 1f;
         private Window? _window;
@@ -455,9 +470,21 @@ public static class TonySprite
         }
 
         private static float NextIdleDelay() => 1f + Random.Shared.NextSingle();
-        private static float NextIdleSpeechDelay() => 6f + Random.Shared.NextSingle() * 4f;
+        private static float NextIdleSpeechDelay()
+        {
+            // 降低待机台词频率：基础 18–32 秒，再按设置里的「台词频率」缩放。
+            float baseDelay = 18f + Random.Shared.NextSingle() * 14f;
+            int pct = Math.Clamp(TonySettings.SpeechPercent, 0, 100);
+            if (pct <= 0) return float.PositiveInfinity;
+            return baseDelay * 100f / pct;
+        }
         private static float NextJokeDelay() => 10f + Random.Shared.NextSingle() * 10f;
-        private static float NextEventDelay() => 70f + Random.Shared.NextSingle() * 70f;
+        private static float NextRestDelay()
+        {
+            int min = Math.Clamp(TonySettings.PetRestMinSeconds, 1, 20);
+            int max = Math.Clamp(TonySettings.PetRestMaxSeconds, min, 25);
+            return min + Random.Shared.NextSingle() * (max - min);
+        }
 
         private void ResetIdleDelays()
         {
@@ -465,7 +492,37 @@ public static class TonySprite
             _idleSpeechRemaining = NextIdleSpeechDelay();
         }
 
-        private void Say(string key)
+        /// <summary>事件/台词发生时：短暂冲刺到事件区域（屏幕中央或目标点）。</summary>
+        internal void TriggerSprint()
+        {
+            if (!TonySettings.EventSprint) return;
+            if (!_positioned || !_head.Visible) return;
+            _motion.BeginSprint();
+            _sprintTarget = ChooseSprintTarget();
+            _sprintActive = true;
+            // 冲刺时不要被停驻计时卡住。
+            _moveClock = 0f;
+        }
+
+        private Vector2 ChooseSprintTarget()
+        {
+            // 优先屏幕中央（事件是「作者要改东西」的主场），找不到就朝当前方向。
+            Vector2 center = _lastBounds.GetCenter();
+            if (FitsLayout(center, _lastHalf, _lastBounds)) return center;
+            if (FindFreePoint(_lastBounds, _lastHalf, center, out Vector2 found)) return found;
+            return _position;
+        }
+
+        private void AdvanceSprint(float delta, Rect2 bounds, Vector2 half)
+        {
+            if (!_sprintActive || !_motion.Sprinting) { _sprintActive = false; return; }
+            Vector2 to = _sprintTarget - _position;
+            if (to.LengthSquared() < 4f || delta <= 0) return;
+            Vector2 next = _position + to.Normalized() * (520f * _uiScale * delta);
+            if (next.DistanceTo(_sprintTarget) < 6f * _uiScale) next = _sprintTarget;
+            if (Fits(next, half, bounds, _obstacles)) _position = next;
+        }
+        private void Say(string key, bool force = false)
         {
             try
             {
@@ -522,14 +579,6 @@ public static class TonySprite
                 catch { }
                 return;
             }
-            if (_eventPending is { } pending)
-            {
-                // 事件气泡和笑话气泡共用同一对按钮，先分清是哪一种。
-                _eventPending = null;
-                _eventRemaining = NextEventDelay();
-                DutyEvent.Resolve(pending, accepted);
-                return;
-            }
             if (!_jokeInProgress || _jokes is null) return;
             _jokeOfferSoundPending = false;
             try
@@ -570,7 +619,9 @@ public static class TonySprite
 
         internal void QueueSpeech(string key)
         {
-            if (!_disposed) _pendingSpeech = key;
+            if (_disposed) return;
+            _pendingSpeech = key;
+            TriggerSprint();
         }
 
         internal void QueueRawSpeech(string text, float seconds)
@@ -578,6 +629,7 @@ public static class TonySprite
             if (_disposed || string.IsNullOrWhiteSpace(text)) return;
             _pendingRawSpeech = text;
             _pendingRawSeconds = seconds;
+            TriggerSprint();
         }
 
         // ── 小特效：游戏自带图标的短促弹跳 ─────────────────────
@@ -661,25 +713,12 @@ public static class TonySprite
         {
             if (_disposed) return false;
             _askQueue.Enqueue(ask);
+            TriggerSprint();
             return true;
         }
 
-        /// <summary>他偶尔主动过来问你一件事。休假时不问。</summary>
-        private void AdvanceEvent(float delta)
-        {
-            if (_speech is null || !float.IsFinite(delta) || delta <= 0) return;
-            if (_eventPending is not null) return;
-            if (!DutyState.IsOnDuty || !_windowFocused || Speaking) return;
-            _eventRemaining = Math.Max(0, _eventRemaining - delta);
-            if (_eventRemaining > 0) return;
-            if (!_head.Visible || _motion.PointerDown || IsFloorDrop || _motion.Expression is not null
-                || _motion.FleeRemaining > 0 || _pendingSpeech is not null
-                || _speech.IsActive || !CanIdleSpeak()) return;
-            if (!DutyEvent.Ready()) return;
-            DutyEvent.Definition definition = DutyEvent.Pick();
-            if (!_speech.ShowOffer(definition.QuestionKey, 12f, PetSpeech.Yes, PetSpeech.No)) return;
-            _eventPending = definition;
-        }
+        /// <summary>旧的独立二选一事件已并入事件池，这里不再单独计时。</summary>
+        private void AdvanceEvent(float delta) { }
 
         /// <summary>作者主动提问：等桌宠空闲时弹气泡；超时按「否」回调。</summary>
         private void AdvanceAsk()
@@ -740,6 +779,58 @@ public static class TonySprite
                 && NPlayerHand.Instance is { InCardPlay: false, IsInCardSelection: false };
         }
 
+        /// <summary>走一段停一段：停驻 3–8 秒（可设置），期间不随机漂移。</summary>
+        private void AdvanceMovementRhythm(float delta, bool inCombat)
+        {
+            if (!float.IsFinite(delta) || delta <= 0) return;
+            if (_motion.Sprinting || _motion.PointerDown || _motion.Falling || IsFloorDrop
+                || _motion.FleeRemaining > 0 || _motion.WobbleRemaining > 0) return;
+            // 事件/点击/表情期间不打断，等它结束再算走停节奏。
+            if (_motion.Expression is not null) return;
+            if (TonySettings.PetRestPercent <= 0)
+            {
+                // 「桌宠停驻」调到最低：一直待在原地，不随机移动。
+                if (!_infiniteRest) { _infiniteRest = true; RestFor(float.MaxValue); }
+                return;
+            }
+            if (_infiniteRest)
+            {
+                // 用户把停驻调回去了，解除无限停驻。
+                _infiniteRest = false;
+                _moveClock = 0f;
+                _motion.EndRest();
+            }
+            if (_motion.Resting)
+            {
+                if (!IsRestingStill()) _motion.EndRest();
+                return;
+            }
+            if (TonySettings.PetRestPercent >= 100)
+            {
+                // 不设停驻：一直走。
+                _moveClock = 0f;
+                return;
+            }
+            _moveClock += delta;
+            float walkWindow = 5f * TonySettings.PetRestPercent / 100f;
+            if (_moveClock < walkWindow) return;
+            _moveClock = 0f;
+            RestFor(NextRestDelay());
+        }
+
+        private bool _infiniteRest;
+
+        private void RestFor(float seconds)
+        {
+            if (seconds <= 0f || !float.IsFinite(seconds)) return;
+            _motion.BeginRest(seconds);
+        }
+
+        private bool IsRestingStill() => !_motion.Sprinting && !_motion.PointerDown && !_motion.Falling
+            && !IsFloorDrop && _motion.FleeRemaining <= 0 && _motion.Expression is null;
+
+        private float _moveClock;
+
         private void AdvanceIdle(float delta)
         {
             if (!float.IsFinite(delta) || delta <= 0 || _motion.PointerDown || _motion.Falling
@@ -749,7 +840,9 @@ public static class TonySprite
             if (_idleSpeechRemaining <= 0)
             {
                 _idleSpeechRemaining = NextIdleSpeechDelay();
-                if (!_jokeInProgress && _speech?.IsActive != true && CanIdleSpeak() && DutyState.IsOnDuty) Say(PetSpeech.Idle);
+                bool inCombat = CombatManager.Instance is { IsInProgress: true };
+                if (!_jokeInProgress && _speech?.IsActive != true && CanIdleSpeak())
+                    SpeechDirector.SayRandom("idle", SpeechScenes.IdlePool(DutyState.IsOnDuty, inCombat, FavorState.Tier));
             }
             if (_idleRemaining > 0 || !_motion.CanIdle) return;
             if (!_motion.StartIdle((PetIdleAction)Random.Shared.Next(3))) return;
@@ -760,7 +853,11 @@ public static class TonySprite
         {
             bool wasDragging = _motion.Dragged;
             _motion.Move(pointer, _uiScale);
-            if (!wasDragging && _motion.Dragged) Say(PetSpeech.Drag);
+            if (!wasDragging && _motion.Dragged)
+            {
+                // 拖拽反馈：惊讶/嫌弃表情由 PetFaces 根据 PointerDown+Dragged 自动切，这里补台词。
+                Say(DutyState.IsOnDuty ? PetSpeech.DragSurprise : PetSpeech.DragDisdain);
+            }
         }
 
         private void OnGuiInput(InputEvent input)
@@ -794,10 +891,23 @@ public static class TonySprite
                         bool dragged = _motion.Dragged;
                         bool flee = _motion.Release(System.Environment.TickCount64);
                         ResetIdleDelays();
-                        if (!dragged) Say(DutyState.ClickSpeechKey);
-                        // A poke uses the angry image but is not a block event.
-                        if (flee) ApplyExpressionForOwner(_owner, TonyExpression.Angry, speak: false);
-                        if (!dragged) _audio.Play(flee ? PetSound.Elephant : PetSound.Spring);
+                        if (dragged)
+                        {
+                            // 松手：惊讶转嫌弃 + 落地回弹（落地时再说一句）。
+                            Say(DutyState.IsOnDuty ? PetSpeech.DragDisdain : PetSpeech.DragSurprise);
+                        }
+                        else if (flee)
+                        {
+                            // 三连点：逃跑 + 生气脸 + 台词 + 大象音效。
+                            ApplyExpressionForOwner(_owner, TonyExpression.Angry, speak: false);
+                            Say(PetSpeech.TriplePokeFlee, force: true);
+                            _audio.Play(PetSound.Elephant);
+                        }
+                        else
+                        {
+                            Say(DutyState.ClickSpeechKey, force: true);
+                            _audio.Play(PetSound.Spring);
+                        }
                         _hit.AcceptEvent();
                     }
                 }
@@ -884,7 +994,7 @@ public static class TonySprite
             RefreshFavorLabel();
         }
 
-        /// <summary>他脑袋边上那个小数字，就是当前好感度。用户要求看得见。</summary>
+        /// <summary>他脑袋边上那个小标签：突出关系档位（拉黑/失望/观察/熟识/偏爱），具体数值放进悬停 tooltip。</summary>
         private void RefreshFavorLabel()
         {
             if (_disposed) return;
@@ -897,7 +1007,7 @@ public static class TonySprite
                     var label = new Label
                     {
                         Name = "TonyFavorLabel", Visible = false,
-                        MouseFilter = Control.MouseFilterEnum.Ignore,
+                        MouseFilter = Control.MouseFilterEnum.Pass,
                         FocusMode = Control.FocusModeEnum.None,
                         HorizontalAlignment = HorizontalAlignment.Center,
                         VerticalAlignment = VerticalAlignment.Center
@@ -911,25 +1021,41 @@ public static class TonySprite
                     _favorLabel = label;
                 }
                 int value = FavorState.Value;
-                if (value != _favorShown)
+                FavorTier tier = FavorState.Tier;
+                string tierText = FavorState.TierNameOf(tier);
+                if (value != _favorShown || tierText != _favorTierText)
                 {
                     _favorShown = value;
-                    _favorLabel.Text = value.ToString();
+                    _favorTierText = tierText;
+                    _favorLabel.Text = TonySettings.ShowTier ? tierText : string.Empty;
+                    _favorTooltipText = "好感 " + value + " / 100（" + tierText + "）";
+                    _favorLabel.TooltipText = _favorTooltipText;
+                    if (_hit != null) _hit.TooltipText = _favorTooltipText;
+                    _favorLabel.AddThemeColorOverride("font_color", FavorTierColor(tier));
                 }
-                bool visible = _head.Visible;
+                bool visible = _head.Visible && TonySettings.ShowTier;
                 _favorLabel.Visible = visible;
                 if (!visible) return;
                 _favorLabel.Position = new Vector2(
-                    _head.Position.X + Width * 0.5f - 4f,
-                    _head.Position.Y - 12f);
+                    _head.Position.X + Width * 0.5f - 12f,
+                    _head.Position.Y - 16f);
             }
             catch
             {
-                // 数字显示失败不影响桌宠本身。
+                // 标签显示失败不影响桌宠本身。
                 _favorLabel?.QueueFree();
                 _favorLabel = null;
             }
         }
+
+        private static Color FavorTierColor(FavorTier tier) => tier switch
+        {
+            FavorTier.Blocked => new Color(0.75f, 0.35f, 0.35f),
+            FavorTier.Disappointed => new Color(0.85f, 0.6f, 0.4f),
+            FavorTier.Observing => new Color(0.95f, 0.92f, 0.8f),
+            FavorTier.Familiar => new Color(0.6f, 0.85f, 0.65f),
+            _ => new Color(1f, 0.8f, 0.4f)
+        };
 
         private void SetAppearance(Texture2D texture, Rect2 region)
         {
@@ -1104,6 +1230,7 @@ public static class TonySprite
             {
                 ResetIdleDelays();
                 _audio.Play(PetSound.MetalPipe);
+                Say(PetSpeech.LandBounce);
             }
         }
 
@@ -1157,6 +1284,7 @@ public static class TonySprite
                     _lastPhase = DutyState.Phase;
                     Say(DutyState.IsOnDuty ? PetSpeech.OnDutyStart : PetSpeech.OffDutyStart);
                 }
+                AdvanceMovementRhythm(elapsed, inCombat);
                 RefreshFace();
                 float baseScale = Width * uiScale / _region.Size.X;
                 _head.Scale = _motion.PoseScale * baseScale;
@@ -1212,7 +1340,11 @@ public static class TonySprite
                 {
                     AdvanceFall(delta, bounds, half);
                 }
-                else if (delta > 0 && _motion.WobbleRemaining <= 0)
+                else if (_motion.Sprinting && _sprintActive)
+                {
+                    AdvanceSprint(delta, bounds, half);
+                }
+                else if (delta > 0 && _motion.WobbleRemaining <= 0 && !_motion.Resting)
                 {
                     bool fleeing = _motion.FleeRemaining > 0;
                     if (fleeing)
@@ -1269,7 +1401,7 @@ public static class TonySprite
                         {
                             _pendingSpeech = null;
                             ResetIdleDelays();
-                            Say(pending);
+                            _speech?.Show(pending);
                         }
                         if (_pendingRawSpeech is { } raw && !_askShowing)
                         {

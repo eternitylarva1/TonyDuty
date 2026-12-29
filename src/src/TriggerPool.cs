@@ -6,6 +6,9 @@ namespace TonyDuty;
 
 internal enum EventRarity { Common, Rare, Epic }
 
+/// <summary>事件的动机：帮玩家 / 整玩家 / 中性。好感只改这三类的权重，不改成功率与数值。</summary>
+internal enum EventNature { Help, Mischief, Neutral }
+
 /// <summary>
 /// 时间节点 + 事件池。节点先掷「这次会不会有人来」，中了按稀有度权重从该节点的事件池抽一条。
 /// 节点与事件各自有冷却与每幕/每局次数上限；全局触发后进入短冷却。
@@ -64,8 +67,38 @@ internal static class TriggerPool
         new("reforge", "回炉重做", EventRarity.Rare, new[] { "turn_start" }, 90, 1, 2, 0.25f),
         new("author_gift", "作者附赠", EventRarity.Common, new[] { "card_reward" }, 0, 1, 2, 0.3f),
         new("infinite_patch", "无限修补", EventRarity.Epic, Array.Empty<string>(), 180, 1, 1, 1f, Conditional: true),
-        new("number15", "数字 15", EventRarity.Common, Array.Empty<string>(), 90, 1, 2, 1f, Conditional: true)
+        new("number15", "数字 15", EventRarity.Common, Array.Empty<string>(), 90, 1, 2, 1f, Conditional: true),
+        // 旧的二选一事件并入事件池：削个怪有真实效果，翻卡组并入作者报点/卡组点评。
+        new("monster_chop", "削个怪", EventRarity.Common, new[] { "turn_start" }, 90, 1, 2, 0.3f),
+        new("deck_comment", "翻卡组", EventRarity.Common, new[] { "map_change" }, 0, 1, 2, 0.3f)
     ];
+
+    /// <summary>按事件 id 给动机分类：好感高时帮助型权重升、低时捣乱型权重升。</summary>
+    internal static EventNature NatureOf(string eventId) => eventId switch
+    {
+        // 帮助型
+        "hand_slot" or "author_patch" or "energy_loan" or "shuffle_deck" or "hand_patch"
+            or "rest_backdoor" or "author_point" or "shop_open" or "potion_buy" or "shop_four"
+            or "map_discount" or "map_bonfire" or "map_guide" or "card_reward_upgrade"
+            or "reroll_hand" or "reroll_intent" or "reforge" or "author_gift" or "author_play"
+            or "deck_comment" or "number15" => EventNature.Help,
+        // 整蛊型
+        "bowlbug_buff" or "find_item" or "time_elder" or "block15" or "author_tax"
+            or "potion_sip" or "remove_offline" or "version_beta" or "infinite_patch"
+            or "monster_chop" => EventNature.Mischief,
+        _ => EventNature.Neutral
+    };
+
+    internal static double FavorWeight(string eventId)
+    {
+        if (!TonySettings.FavorAffectsEvents) return 1.0;
+        return NatureOf(eventId) switch
+        {
+            EventNature.Help => FavorState.HelpWeight,
+            EventNature.Mischief => FavorState.MischiefWeight,
+            _ => 1.0
+        };
+    }
 
     private sealed class Usage
     {
@@ -97,11 +130,15 @@ internal static class TriggerPool
         _ => 10
     };
 
+    /// <summary>单个事件在抽池里的权重 = 稀有度权重 × 好感对动机的修正。</summary>
+    internal static double Weight(EventDef e) => Weight(e.Rarity) * FavorWeight(e.Id);
+
     /// <summary>节点判定：返回本次抽中的事件 id；没有就是 null。filter 用来排除条件不满足的事件。</summary>
     internal static string? TryNode(string nodeId, int actIndex, Func<string, bool>? filter = null)
     {
         NodeDef? def = Node(nodeId);
         if (def is null) return null;
+        if (!TonySettings.EventsMaster) return null;
         if (!InterventionSettings.NodeEnabled(nodeId)) return null;
 
         long now = Environment.TickCount64;
@@ -112,7 +149,8 @@ internal static class TriggerPool
         if (def.PerActCap > 0 && nu.Act >= def.PerActCap) return null;
         if (def.PerRunCap > 0 && nu.Run >= def.PerRunCap) return null;
 
-        float chance = InterventionSettings.NodeChance(nodeId);
+        float chance = InterventionSettings.NodeChance(nodeId)
+            * Math.Clamp(TonySettings.EventFreqPercent, 0, 100) / 100f;
         if (chance <= 0f || Random.Shared.NextSingle() >= chance) return null;
 
         List<EventDef> candidates = Events
@@ -121,12 +159,12 @@ internal static class TriggerPool
             .ToList();
         if (candidates.Count == 0) return null;
 
-        double total = candidates.Sum(e => Weight(e.Rarity));
+        double total = candidates.Sum(e => Weight(e));
         double roll = Random.Shared.NextDouble() * total;
         EventDef? picked = null;
         foreach (EventDef e in candidates)
         {
-            roll -= Weight(e.Rarity);
+            roll -= Weight(e);
             if (roll < 0) { picked = e; break; }
         }
         if (picked is null) picked = candidates[^1];
@@ -139,6 +177,7 @@ internal static class TriggerPool
         eu.Act++;
         eu.LastMs = now;
         _lastAnyMs = now;
+        TonySprite.SprintToEvent();
         return picked.Id;
     }
 
@@ -147,11 +186,13 @@ internal static class TriggerPool
     {
         EventDef? def = Event(eventId);
         if (def is null) return false;
+        if (!TonySettings.EventsMaster) return false;
         long now = Environment.TickCount64;
         if (now - _lastAnyMs < GlobalCooldownMs) return false;
         if (!Eligible(def, actIndex, now)) return false;
 
-        float chance = InterventionSettings.EventChance(eventId);
+        float chance = InterventionSettings.EventChance(eventId)
+            * Math.Clamp(TonySettings.EventFreqPercent, 0, 100) / 100f;
         if (chance <= 0f || Random.Shared.NextSingle() >= chance) return false;
 
         Usage eu = Get(EventUsage, eventId, actIndex);
@@ -159,6 +200,7 @@ internal static class TriggerPool
         eu.Act++;
         eu.LastMs = now;
         _lastAnyMs = now;
+        TonySprite.SprintToEvent();
         return true;
     }
 

@@ -35,6 +35,40 @@ internal sealed class PetMotion
     internal bool CanIdle => !PointerDown && !Falling && !IdleActive && WobbleRemaining <= 0
         && _pokeRemaining <= 0 && FleeRemaining <= 0 && Expression is null;
 
+    // ── 停驻 / 冲刺：桌宠的移动节奏 ─────────────────────────────
+    private float _restRemaining;
+    private float _sprintRemaining;
+    private float _sprintTime;
+    internal bool Sprinting => _sprintRemaining > 0f;
+    internal bool Resting => !PointerDown && !Falling && !Sprinting && FleeRemaining <= 0 && _restRemaining > 0f;
+    internal float SprintElapsed => _sprintTime;
+
+    /// <summary>开始停驻若干秒（期间不随机移动）。</summary>
+    internal void BeginRest(float seconds)
+    {
+        if (!float.IsFinite(seconds) || seconds <= 0f) return;
+        _restRemaining = seconds;
+        UpdatePose();
+    }
+
+    internal void EndRest() => _restRemaining = 0f;
+
+    /// <summary>事件冲刺：短时高速移动，结束后自动恢复。</summary>
+    internal void BeginSprint(float seconds = 1.1f)
+    {
+        if (!float.IsFinite(seconds) || seconds <= 0f) return;
+        _sprintRemaining = seconds;
+        _sprintTime = 0f;
+        _restRemaining = 0f;
+        UpdatePose();
+    }
+
+    internal void EndSprint()
+    {
+        _sprintRemaining = 0f;
+        _sprintTime = 0f;
+    }
+
     internal bool StartIdle(PetIdleAction action)
     {
         if (!CanIdle || !Enum.IsDefined(action)) return false;
@@ -57,6 +91,9 @@ internal sealed class PetMotion
         WobbleRemaining = FleeRemaining = _pokeRemaining = _idleDuration = 0;
         Falling = false;
         FallSpeed = FallElapsed = 0;
+        _restRemaining = 0f;
+        _sprintRemaining = 0f;
+        _sprintTime = 0f;
         UpdatePose();
     }
 
@@ -104,6 +141,8 @@ internal sealed class PetMotion
         _clicks.Clear();
         _pokeRemaining = 0;
         FleeRemaining = ReactionDuration;
+        _sprintRemaining = 0f;
+        _sprintTime = 0f;
         UpdatePose();
         return true;
     }
@@ -148,6 +187,9 @@ internal sealed class PetMotion
         Falling = false;
         FallSpeed = FallElapsed = 0;
         _clicks.Clear();
+        _restRemaining = 0f;
+        _sprintRemaining = 0f;
+        _sprintTime = 0f;
         UpdatePose();
     }
 
@@ -157,6 +199,12 @@ internal sealed class PetMotion
         FleeRemaining = Math.Max(0, FleeRemaining - delta);
         WobbleRemaining = Math.Max(0, WobbleRemaining - delta);
         _pokeRemaining = Math.Max(0, _pokeRemaining - delta);
+        _restRemaining = Math.Max(0, _restRemaining - delta);
+        if (_sprintRemaining > 0f)
+        {
+            _sprintRemaining = Math.Max(0f, _sprintRemaining - delta);
+            _sprintTime += delta;
+        }
         if (Falling)
         {
             FallElapsed += delta;
@@ -226,6 +274,16 @@ internal sealed class PetMotion
             PoseScale = new(0.86f + MathF.Sin(_heldElapsed * 14f) * 0.035f,
                 1.23f + MathF.Sin(_heldElapsed * 14f) * 0.04f);
             Offset = new Vector2(struggle * 6f, MathF.Sin(_heldElapsed * 13f) * 2f);
+            return;
+        }
+        if (_sprintRemaining > 0f)
+        {
+            // 冲刺时身体前倾 + 轻微抖动，速度感靠这个。
+            float t = Math.Clamp(_sprintTime / 1.1f, 0f, 1f);
+            float shake = MathF.Sin(_sprintTime * 26f) * 0.10f;
+            Rotation = shake;
+            PoseScale = new(1f + 0.08f * (1f - t), 1f - 0.05f * (1f - t));
+            Offset = new Vector2(MathF.Sin(_sprintTime * 34f) * 4f, -MathF.Abs(MathF.Sin(_sprintTime * 30f)) * 6f * (1f - t));
             return;
         }
         if (Falling)

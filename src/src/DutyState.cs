@@ -37,6 +37,15 @@ internal static class DutyState
         _lastTickMs = 0;
     }
 
+    /// <summary>DevConsole 用：直接切上班 / 休假。</summary>
+    internal static void SetPhase(DutyPhase phase)
+    {
+        Phase = phase;
+        _remaining = phase == DutyPhase.OnDuty ? NextWorkDelay()
+            : RestMinSeconds + Random.Shared.NextSingle() * (RestMaxSeconds - RestMinSeconds);
+        Godot.GD.Print("[TonyDuty] duty phase set to " + phase);
+    }
+
     /// <summary>用真实时间推进，多个桌宠实例同时调用也不会加速。</summary>
     /// <param name="mayRest">此刻能不能去歇会儿（战斗中就不走开）。</param>
     internal static void Tick(bool mayRest)

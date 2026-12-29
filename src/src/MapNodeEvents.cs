@@ -75,6 +75,7 @@ internal static class MapNodeEvents
                 // 指路要有下一层可指；添火要前面真的有火堆，别开空头支票。
                 MapGuideId => point.Children.Count > 0,
                 MapBonfireId => NearestAhead(point, MapPointType.RestSite, out _) is not null,
+                AuthorInterventions.DeckCommentId => true,
                 _ => true
             });
             switch (ev)
@@ -82,6 +83,7 @@ internal static class MapNodeEvents
                 case MapDiscountId: DoShopCoupon(); break;
                 case MapBonfireId: DoBonfire(); break;
                 case MapGuideId: DoGuide(point); break;
+                case AuthorInterventions.DeckCommentId: AuthorInterventions.DoDeckComment(); break;
             }
         }
         catch { } // 地图桥段只是佐料，绝不能把换层流程搞挂。
@@ -111,6 +113,29 @@ internal static class MapNodeEvents
 
     internal static decimal ApplyShopDiscount(decimal price)
         => Math.Max(1m, decimal.Floor(price * DiscountRate));
+
+    /// <summary>DevConsole 强制触发地图事件：打折券/添火不依赖地图点，指路需要当前地图点。</summary>
+    internal static string ForceEvent(string id)
+    {
+        switch (id)
+        {
+            case MapDiscountId:
+                DoShopCoupon();
+                return "已触发：作者打折券";
+            case MapBonfireId:
+                DoBonfire();
+                return "已触发：作者添火";
+            case MapGuideId:
+                {
+                    MapPoint? point = RunManager.Instance?.DebugOnlyGetState()?.CurrentMapPoint;
+                    if (point is null) return "作者指路需要当前地图点（在地图上触发）。";
+                    DoGuide(point);
+                    return "已触发：作者指路";
+                }
+            default:
+                return "未知地图事件：" + id;
+        }
+    }
 
     internal static void MarkDiscountAppliedInShop() => _discountAppliedInShop = true;
 

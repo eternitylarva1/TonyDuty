@@ -2,11 +2,11 @@
   "id": "TonyDuty",
   "name": "东尼值班",
   "author": "",
-  "description": "你的爬塔好伙伴。一个闲不住的安东尼小桌宠，可以点点他、拖拖他，爬塔时陪你唠两句。更多反应自己试试。 纯桌宠，不修改战斗规则，无前置，可与东尼规则怪谈同时启用。支持 public v0.107.1、v0.111.1 与 public-beta v0.111.0、v0.114.0。",
+  "description": "你的爬塔好伙伴。一个闲不住的安东尼小桌宠，会走会停、会点会跑，也会时不时伸手改你的游戏——改牌、改怪、改价，效果当场说明。可装 BaseLib 获得主设置页（不装也能用）。支持 public v0.107.1、v0.111.1、v0.115.0 与 public-beta v0.111.0、v0.114.0。",
   "version": "0.8.8",
   "has_dll": true,
   "has_pck": false,
   "min_game_version": "0.107.1",
   "dependencies": [],
-  "affects_gameplay": false
+  "affects_gameplay": true
 }

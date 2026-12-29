@@ -222,7 +222,7 @@ internal static class FavorTracker
             }
 
             // 偶尔才点评一句，别烦人
-            FavorState.TryTurnComment(0.16f);
+            FavorState.TryTurnComment(0.10f);
 
             // 他盯着你看：本回合打出过高费牌，偶尔夸一句
             if (plays.Any(e => e.CardPlay.Card.EnergyCost.Canonical >= 3) && Roll(0.12f))
@@ -276,7 +276,7 @@ internal static class FavorTracker
             // 12. 拖到十五回合还在挨个磨
             if (rounds >= 15) FavorState.Add(-2, "very_long_combat");
 
-            FavorState.TryTurnComment(0.3f);
+            FavorState.TryTurnComment(0.2f);
             AuthorInterventions.OnCombatEnded();
         }
         catch { }
@@ -333,6 +333,7 @@ internal static class FavorTracker
     /// <summary>28. 一局下来既没删牌也没跳牌。</summary>
     internal static void OnRunClean()
     {
+        if (!DutyState.IsOnDuty) return;
         if (_removedAny || _skippedAny) return;
         FavorState.Add(3, "clean_run");
         TonySprite.SayKey(PetSpeech.WinClean);
@@ -343,6 +344,7 @@ internal static class FavorTracker
     {
         try
         {
+            if (!DutyState.IsOnDuty) return;
             if (RunManager.Instance?.DebugOnlyGetState() is not { Players.Count: > 0 } state) return;
             Creature creature = state.Players[0].Creature;
             if (creature.MaxHp > 0)
@@ -406,6 +408,7 @@ internal static class CurseToDeckPatch
     {
         try
         {
+            if (!DutyState.IsOnDuty) return;
             if (newPile.Type != PileType.Deck) return;
             if (!cards.Any(c => c.Type == CardType.Curse)) return;
             FavorState.Add(2, "curse_taken");
@@ -445,7 +448,7 @@ internal static class CloneRestPatch
         bool complete = await original;
         try
         {
-            if (complete) FavorState.Add(2, "rest_clone");
+            if (complete && DutyState.IsOnDuty) FavorState.Add(2, "rest_clone");
         }
         catch { }
         return complete;
@@ -464,7 +467,7 @@ internal static class DollysMirrorPatch
     private static async Task After(Task original)
     {
         await original;
-        try { FavorState.Add(1, "mirror_copy"); }
+        try { if (DutyState.IsOnDuty) FavorState.Add(1, "mirror_copy"); }
         catch { }
     }
 }

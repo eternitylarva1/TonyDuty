@@ -50,6 +50,8 @@ internal static class AuthorInterventions
     internal const string RerollIntentId = "reroll_intent";
     internal const string ReforgeId = "reforge";
     internal const string AuthorGiftId = "author_gift";
+    internal const string MonsterChopId = "monster_chop";
+    internal const string DeckCommentId = "deck_comment";
     internal const string VersionBetaId = CombatExtras.VersionBetaId;
     internal const string AuthorPlayId = CombatExtras.AuthorPlayId;
     internal const string NodeShopEnter = "shop_enter";
@@ -400,10 +402,11 @@ internal static class AuthorInterventions
             RunState? state = RunState();
             if (state is not { Players.Count: > 0 }) return;
             Player me = state.Players[0];
-            if (me.Gold < 80) return;
+            const int tax = 15;
+            // 作者抽成只在金币足够时出现（不再用 80 金这种和扣款无关的门槛）。
+            if (me.Gold < tax) return;
             if (TriggerPool.TryNode(NodeCombatEnd, state.CurrentActIndex) != AuthorTaxId) return;
 
-            const int tax = 15;
             TonySprite.Ask(PetSpeech.TaxAsk, accepted =>
             {
                 try
@@ -412,7 +415,11 @@ internal static class AuthorInterventions
                     RunState? st = RunState();
                     if (st is not { Players.Count: > 0 }) return;
                     Player target = st.Players[0];
-                    if (target.Gold < tax) return;
+                    if (target.Gold < tax)
+                    {
+                        GD.Print("[TonyDuty][Skip] 作者抽成跳过：金币不足 " + target.Gold + " < " + tax);
+                        return;
+                    }
                     _ = PlayerCmd.LoseGold(tax, target);
                     AuthorPatchLog.Add("作者抽成", "扣了 " + tax + " 金");
                     TonySprite.Fx("gold");
@@ -456,6 +463,7 @@ internal static class AuthorInterventions
                 RerollHandId => state.RoundNumber <= 1 && me.PlayerCombatState?.Hand.Cards.Count > 0,
                 RerollIntentId => CanRerollIntent(state),
                 ReforgeId => FindReforgeTarget(me) is not null,
+                MonsterChopId => HasChoppableEnemy(state),
                 _ => true
             });
             switch (ev)
@@ -469,6 +477,7 @@ internal static class AuthorInterventions
                 case RerollHandId: DoRerollHand(me); break;
                 case RerollIntentId: DoRerollIntent(state); break;
                 case ReforgeId: DoReforge(me); break;
+                case MonsterChopId: DoMonsterChop(state); break;
             }
         }
         catch { }
@@ -772,6 +781,13 @@ internal static class AuthorInterventions
             var me = LocalContext.GetMe(state);
             if (me is null) return;
             if (me.Creature.Block < 16) return;
+            // 常数 15 不能变成致命干预：玩家血量很低时跳过，并写日志说明。
+            if (me.Creature.CurrentHp <= 15
+                || (me.Creature.MaxHp > 0 && me.Creature.CurrentHp / (float)me.Creature.MaxHp < 0.25f))
+            {
+                GD.Print("[TonyDuty][Skip] 常数 15 跳过：玩家血量过低（" + me.Creature.CurrentHp + "/" + me.Creature.MaxHp + "）");
+                return;
+            }
 
             int actIndex = RunState()?.CurrentActIndex ?? 0;
             if (TriggerPool.TryNode(NodeTurnEnd, actIndex) != Block15Id) return;
@@ -963,6 +979,212 @@ internal static class AuthorInterventions
             if (summary.Length > 0) TonySprite.SayRaw(summary, 8f);
         }
         catch { }
+    }
+
+    // ── 削个怪（旧 DutyEvent 的真实效果版）────────────────────
+    private static bool HasChoppableEnemy(CombatState state)
+    {
+        try { return state.Enemies.Any(e => e.IsAlive && e.CurrentHp > 1); }
+        catch { return false; }
+    }
+
+    private static void DoMonsterChop(CombatState state)
+    {
+        try
+        {
+            var candidates = state.Enemies.Where(e => e.IsAlive && e.CurrentHp > 1).ToList();
+            if (candidates.Count == 0) return;
+            Creature target = candidates[Random.Shared.Next(candidates.Count)];
+            string name = target.Monster?.Id.Entry ?? "敌人";
+            int strength = target.GetPowerAmount<StrengthPower>();
+            if (strength > 0)
+            {
+                _ = PowerCmd.Apply<StrengthPower>(new ThrowingPlayerChoiceContext(), target, -1m, null, null, true);
+                AuthorPatchLog.Add("削个怪", "「" + name + "」力量 -1（" + strength + " → " + (strength - 1) + "）");
+                TonySprite.SayRaw("我削了「" + name + "」一下：力量 -1（" + strength + " → " + (strength - 1) + "）。");
+            }
+            else
+            {
+                // 非致命：最多 -4 当前生命，且至少留 1 点。
+                int amount = Math.Min(4, target.CurrentHp - 1);
+                if (amount <= 0) return;
+                target.LoseHpInternal(amount);
+                AuthorPatchLog.Add("削个怪", "「" + name + "」当前生命 -" + amount + "（剩 " + target.CurrentHp + "，不致死）");
+                TonySprite.SayRaw("我削了「" + name + "」一下：当前生命 -" + amount + "（剩 " + target.CurrentHp + "，不致死）。");
+            }
+            TonySprite.Fx("card");
+        }
+        catch { }
+    }
+
+    // ── 翻卡组（并入卡组点评）────────────────────────────────
+    internal static void DoDeckComment()
+    {
+        try
+        {
+            RunState? state = RunState();
+            if (state is not { Players.Count: > 0 }) return;
+            int size = CardPile.GetCards(state.Players[0], PileType.Deck).Count();
+            if (size <= 0) return;
+            AuthorPatchLog.Add("翻卡组", "翻了你的卡组：" + size + " 张");
+            TonySprite.SayRaw("我翻了翻你的卡组，" + size + " 张。" + (size < 15 ? "薄，太薄。" : "够厚，能打。"));
+        }
+        catch { }
+    }
+
+    /// <summary>DevConsole 强制触发：按事件 id 直接调用对应效果。没有上下文的返回错误说明。</summary>
+    internal static string ForceEvent(string id)
+    {
+        try
+        {
+            TriggerPool.EventDef? def = TriggerPool.Event(id);
+            if (def is null) return "未知事件 id：" + id + "（用 tony list 查看）";
+            if (TestMode.IsOn) return "测试模式下不触发事件。";
+            var combat = CombatManager.Instance;
+            CombatState? state = combat?.DebugOnlyGetState();
+            Player? me = state is null ? null : LocalContext.GetMe(state);
+            RunState? run = RunState();
+            bool inCombat = combat is { IsInProgress: true, IsOverOrEnding: false };
+            bool canPlay = inCombat && me?.PlayerCombatState?.Phase == PlayerTurnPhase.Play;
+
+            switch (id)
+            {
+                case BowlbugBoonId:
+                    if (!inCombat || !HasBowlbug()) return "需要战斗中存在盛碗虫（石）。";
+                    DoBowlbugArmor(); return "已触发：" + def.Label;
+                case HandSlotId:
+                    if (!inCombat) return "需要在战斗内触发。";
+                    DoHandSlot(); return "已触发：" + def.Label;
+                case FindItemId:
+                    if (!inCombat) return "需要在战斗内触发。";
+                    DoFindItem(run!.Players[0]); return "已触发：" + def.Label;
+                case AuthorPatchId:
+                    if (run is not { Players.Count: > 0 }) return "需要在一局游戏中触发。";
+                    if (PickPatchTarget(run.Players[0]) is null) return "没有符合条件的牌（至少打出过 2 次的非诅咒、非消耗、费用 ≥1 的牌）。";
+                    DoAuthorPatch(run.Players[0]); return "已触发：" + def.Label;
+                case VersionBetaId:
+                    if (run is not { Players.Count: > 0 } || !CombatExtras.CanOfferVersionBeta(run.Players[0])) return "没有可升级的牌。";
+                    CombatExtras.DoVersionBeta(run.Players[0]); return "已触发：" + def.Label;
+                case EnergyLoanId:
+                    if (!canPlay) return "需要在玩家出牌阶段触发。";
+                    DoEnergyLoan(me!); return "已触发：" + def.Label;
+                case ShuffleDeckId:
+                    if (!canPlay) return "需要在玩家出牌阶段触发。";
+                    DoShuffleDeck(me!); return "已触发：" + def.Label;
+                case HandPatchId:
+                    if (!canPlay || FindHandPatchTarget(me!) is null) return "需要在玩家出牌阶段、手牌里有费用 ≥1 的牌。";
+                    DoHandPatch(me!); return "已触发：" + def.Label;
+                case TimeElderId:
+                    if (!inCombat || me is null) return "需要在战斗内触发。";
+                    DoTimeElder(state!); return "已触发：" + def.Label;
+                case Block15Id:
+                    if (!inCombat || me is null) return "需要在战斗内触发。";
+                    if (me.Creature.Block < 16) return "玩家当前格挡不足 16。";
+                    {
+                        int before = me.Creature.Block;
+                        me.Creature.LoseBlockInternal(before - 15);
+                        AuthorPatchLog.Add("常数 15", "格挡 " + before + " → 15（强制）");
+                        TonySprite.SayKey(PetSpeech.Block15Said);
+                    }
+                    return "已触发：" + def.Label;
+                case AuthorTaxId:
+                    if (run is not { Players.Count: > 0 }) return "需要在一局游戏中触发。";
+                    {
+                        Player p = run.Players[0];
+                        const int tax = 15;
+                        if (p.Gold < tax) return "金币不足 " + tax + "。";
+                        _ = PlayerCmd.LoseGold(tax, p);
+                        AuthorPatchLog.Add("作者抽成", "扣了 " + tax + " 金（强制）");
+                        TonySprite.SayRaw("作者税：" + tax + " 金，收下了。");
+                        TonySprite.Fx("gold");
+                    }
+                    return "已触发：" + def.Label;
+                case RestBackdoorId:
+                    if (run is not { Players.Count: > 0 }) return "需要在一局游戏中触发。";
+                    {
+                        CardModel? card = CardPile.GetCards(run.Players[0], PileType.Deck).FirstOrDefault(c => c.IsUpgradable);
+                        if (card is null) return "没有可升级的牌。";
+                        string cardName = card.Title;
+                        CardCmd.Upgrade(card, CardPreviewStyle.None);
+                        AuthorPatchLog.Add("火堆后门", "把「" + cardName + "」升级了（强制）");
+                        TonySprite.SayKey(PetSpeech.BackdoorOffer);
+                        TonySprite.Fx("upgrade");
+                    }
+                    return "已触发：" + def.Label;
+                case AuthorPointId:
+                    if (run is not { Players.Count: > 0 } || !canPlay) return "需要在玩家出牌阶段触发。";
+                    DoAuthorPoint(me!); return "已触发：" + def.Label;
+                case AuthorPlayId:
+                    if (!canPlay || !CombatExtras.CanOfferAuthorPlay(me!)) return "需要在玩家出牌阶段、有能打出的攻击牌。";
+                    CombatExtras.DoAuthorPlay(me!); return "已触发：" + def.Label;
+                case RerollHandId:
+                    if (!canPlay || me!.PlayerCombatState?.Hand.Cards.Count == 0) return "需要在玩家出牌阶段且手牌非空。";
+                    DoRerollHand(me); return "已触发：" + def.Label;
+                case RerollIntentId:
+                    if (!inCombat || !CanRerollIntent(state!)) return "需要战斗内有可换意图的敌人。";
+                    DoRerollIntent(state!); return "已触发：" + def.Label;
+                case ReforgeId:
+                    if (!canPlay || FindReforgeTarget(me!) is null) return "需要在玩家出牌阶段且手牌里有费用 ≥2 的非消耗牌。";
+                    DoReforge(me!); return "已触发：" + def.Label;
+                case ShopOpenId:
+                case PotionSipId:
+                case PotionBuyId:
+                case ShopEvents.FourChoiceId:
+                case ShopEvents.RemovalOfflineId:
+                    {
+                        MerchantInventory? inventory = RunManager.Instance?.MerchantSynchronizer?.GetLocalInventory();
+                        if (inventory is null || run is not { Players.Count: > 0 }) return "需要在商店内触发。";
+                        switch (id)
+                        {
+                            case ShopOpenId: DoShopOpen(inventory); break;
+                            case PotionSipId: DoPotionSip(run.Players[0]); break;
+                            case PotionBuyId: DoPotionBuy(run.Players[0]); break;
+                            case ShopEvents.FourChoiceId: ShopEvents.DoFourChoice(inventory, run.Players[0], run.CurrentActIndex); break;
+                            case ShopEvents.RemovalOfflineId: ShopEvents.DoRemovalOffline(inventory); break;
+                        }
+                    }
+                    return "已触发：" + def.Label;
+                case MapNodeEvents.MapDiscountId:
+                case MapNodeEvents.MapBonfireId:
+                case MapNodeEvents.MapGuideId:
+                    return MapNodeEvents.ForceEvent(id);
+                case CardRewardEvents.RewardUpgradeId:
+                case CardRewardEvents.RewardRerollId:
+                case AuthorGiftId:
+                    return "卡牌奖励事件依赖奖励界面，请在奖励界面自然触发。";
+                case InfinitePatchId:
+                    if (!canPlay) return "需要在玩家出牌阶段触发。";
+                    AuthorPatchLog.Add("无限修补", "本回合由作者结束（强制）");
+                    TonySprite.SayKey(PetSpeech.InfiniteDefiant);
+                    EndTurnDeferred();
+                    return "已触发：" + def.Label;
+                case Number15Id:
+                    if (!inCombat) return "需要在战斗内触发。";
+                    FavorState.Add(1, "number15");
+                    AuthorPatchLog.Add("数字 15", "看到数值 15，好感 +1（强制）");
+                    TonySprite.SayKey(PetSpeech.Number15Said);
+                    TonySprite.Fx("rare");
+                    return "已触发：" + def.Label;
+                case MonsterChopId:
+                    if (!inCombat || !HasChoppableEnemy(state!)) return "需要战斗内有存活的敌人。";
+                    DoMonsterChop(state!); return "已触发：" + def.Label;
+                case DeckCommentId:
+                    if (run is not { Players.Count: > 0 }) return "需要在一局游戏中触发。";
+                    DoDeckComment(); return "已触发：" + def.Label;
+                default:
+                    return "该事件暂不支持强制触发：" + id;
+            }
+        }
+        catch (Exception error)
+        {
+            return "触发失败：" + error.GetType().Name + ": " + error.Message;
+        }
+    }
+
+    /// <summary>事件发生/触发时让桌宠冲刺到事件区域。</summary>
+    internal static void NotifyEventStarted()
+    {
+        TonySprite.SprintToEvent();
     }
 
     private static RunState? RunState()
