@@ -1,4 +1,4 @@
-using HarmonyLib;
+﻿using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Combat.History.Entries;
 using MegaCrit.Sts2.Core.Commands;
@@ -31,6 +31,7 @@ internal static class FavorTracker
     private static int _hurt;
     private static int _statusSealed;
     private static int _block16;
+    private static bool _enemyOneHpWarned;
 
     // 跨场：连续拿牌
     private static int _pickStreak;
@@ -127,12 +128,32 @@ internal static class FavorTracker
 
     // ── 战斗内 ──────────────────────────────────────────────
 
+    /// <summary>玩家回合内轻量轮询：怪物剩 1 血时给一句（每场只一次，走统一冷却）。</summary>
+    internal static void PollCombatSpeech()
+    {
+        try
+        {
+            if (!DutyState.IsOnDuty) return;
+            if (_enemyOneHpWarned) return;
+            var combat = CombatManager.Instance;
+            if (combat is null || !combat.IsInProgress || combat.IsOverOrEnding) return;
+            var state = combat.DebugOnlyGetState();
+            if (state is null || state.CurrentSide != CombatSide.Player) return;
+            bool oneHp = state.Enemies.Any(e => e.IsAlive && e.CurrentHp == 1);
+            if (!oneHp) return;
+            if (SpeechDirector.SayRandom("enemy_one_hp", SpeechScenes.EnemyOneHp))
+                _enemyOneHpWarned = true;
+        }
+        catch { }
+    }
+
     private static void OnCombatBegan(CombatState state)
     {
         _fullyBlocked = 0;
         _hurt = 0;
         _statusSealed = 0;
         _block16 = 0;
+        _enemyOneHpWarned = false;
         AuthorInterventions.OnCombatBegan();
     }
 
@@ -224,9 +245,21 @@ internal static class FavorTracker
             // 偶尔才点评一句，别烦人
             FavorState.TryTurnComment(0.10f);
 
-            // 他盯着你看：本回合打出过高费牌，偶尔夸一句
+            // 大量叠甲：本回合结束时格挡 >= 16（每场最多触发一次同句，走统一冷却）
+            if (me.Creature.Block >= 16)
+            {
+                SpeechDirector.SayRandom("big_block", SpeechScenes.BigBlock);
+            }
+
+            // 一回合打出 8 张以上：作者看不下去
+            if (plays.Count >= 8)
+            {
+                SpeechDirector.SayRandom("infinite_loop", SpeechScenes.InfiniteLoop);
+            }
+
+            // 他盯着你看：本回合打出过高费牌，偶尔夸一句（走统一冷却）
             if (plays.Any(e => e.CardPlay.Card.EnergyCost.Canonical >= 3) && Roll(0.12f))
-                TonySprite.SayKey(PetSpeech.WatchBigCard);
+                SpeechDirector.Say("big_card", PetSpeech.WatchBigCard);
         }
         catch { }
     }
@@ -262,6 +295,9 @@ internal static class FavorTracker
                     _ => -1
                 };
                 FavorState.Add(penalty, "fast_combat");
+                // 轻松击败精英：只有真的在精英房且回合数 ≤ 3 时才说
+                if (room.RoomType == RoomType.Elite)
+                    SpeechDirector.SayRandom("elite_easy", SpeechScenes.EliteEasyWin);
             }
 
             // 11. 满血通关他不爽，残血通关他服气
@@ -270,13 +306,30 @@ internal static class FavorTracker
             {
                 float percent = creature.CurrentHp / (float)creature.MaxHp;
                 if (percent >= 0.999f) FavorState.Add(-1, "full_hp");
-                else if (percent < 0.25f) FavorState.Add(2, "low_hp");
+                else if (percent < 0.25f)
+                {
+                    FavorState.Add(2, "low_hp");
+                    // 濒死获胜：战斗结束时血量 < 25%
+                    SpeechDirector.SayRandom("low_hp_win", SpeechScenes.LowHpWin);
+                }
             }
 
             // 12. 拖到十五回合还在挨个磨
             if (rounds >= 15) FavorState.Add(-2, "very_long_combat");
 
             FavorState.TryTurnComment(0.2f);
+
+            // 击败盛碗虫：它不在存活列表里了才说
+            try
+            {
+                bool bowlbugDead = state.Enemies.Count > 0 &&
+                                   state.Enemies.All(e => e.Monster?.Id.Entry != BowlbugRockId || !e.IsAlive);
+                bool hadBowlbug = state.Enemies.Any(e => e.Monster?.Id.Entry == BowlbugRockId);
+                if (hadBowlbug && bowlbugDead)
+                    SpeechDirector.SayRandom("bowlbug_kill", SpeechScenes.BowlbugKill);
+            }
+            catch { }
+
             AuthorInterventions.OnCombatEnded();
         }
         catch { }

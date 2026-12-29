@@ -1,5 +1,5 @@
-﻿using HarmonyLib;
-using MegaCrit.Sts2.Core.Commands;
+using System.Threading.Tasks;
+using HarmonyLib;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.TestSupport;
@@ -13,37 +13,23 @@ internal static class TonyReactions
     internal static bool IsLocalPlayer(Creature creature)
         => !TestMode.IsOn && LocalContext.IsMe(creature);
 
-    // 掉血观察：记录「损失来源」是不是敌方攻击（由 AttackCommand.Execute 的补丁在调用前标记），
-    // 这样自伤与敌方伤害能区分，而不是永远被前面的过滤条件误判为自伤。
-    internal static bool DamageFromEnemyAttack { get; private set; }
-
-    private sealed class EnemyScope
-    {
-        public bool WasEnemy;
-    }
+    // 掉血来源分类：按异步调用链而不是全局共享字段判断。
+    // AttackCommand.Execute 的前缀把「本次攻击的发动者」压进当前异步上下文；
+    // LoseHpInternal 的 Postfix 读取它，天然按每条 async 链隔离，不会互相污染。
+    private static readonly AsyncLocal<Creature?> CurrentAttacker = new();
 
     [HarmonyPatch(typeof(MegaCrit.Sts2.Core.Commands.Builders.AttackCommand), "Execute")]
-    private static class EnemyDamageScopePatch
+    private static class AttackScopePatch
     {
-        [HarmonyPrefix]
-        private static void Prefix(object __instance, ref EnemyScope __state)
+        private static void Prefix(object __instance, out object? __state)
         {
-            __state = new EnemyScope { WasEnemy = DamageFromEnemyAttack };
-            try
-            {
-                var attacker = AttackerOf(__instance);
-                DamageFromEnemyAttack = attacker != null && attacker.IsMonster;
-            }
-            catch
-            {
-                DamageFromEnemyAttack = false;
-            }
+            __state = CurrentAttacker.Value;
+            CurrentAttacker.Value = AttackerOf(__instance);
         }
 
-        [HarmonyFinalizer]
-        private static void Finalizer(EnemyScope? __state)
+        private static void Finalizer(object? __state)
         {
-            DamageFromEnemyAttack = __state?.WasEnemy ?? false;
+            CurrentAttacker.Value = __state as Creature;
         }
 
         private static Creature? AttackerOf(object? cmd)
@@ -70,15 +56,20 @@ internal static class TonyReactions
             if (__instance.CurrentHp >= __state || !IsLocalPlayer(__instance)) return;
 
             int amount = __state - __instance.CurrentHp;
-            bool fromEnemy = DamageFromEnemyAttack;
+            var attacker = CurrentAttacker.Value;
+            bool fromEnemy = attacker != null && attacker.IsMonster && !ReferenceEquals(attacker, __instance);
 
             if (DutyState.IsOnDuty)
             {
-                // 掉血台词：自伤 / 敌方伤害分开说。
+                // 掉血台词：自伤（环境/反伤/自己）与敌方攻击分开说。
                 bool selfInflicted = !fromEnemy;
                 string[] pool = SpeechScenes.HurtPool(selfInflicted, amount, __instance.CurrentHp);
                 if (SpeechDirector.SayRandom("hurt", pool))
                     TonySprite.React(TonyExpression.Laugh);
+
+                // 极高伤害：扣除量与最大生命比很大的情况（只在真的掉了这么多血时说）
+                if (amount >= 20 && __instance.MaxHp > 0 && amount * 4 >= __instance.MaxHp)
+                    SpeechDirector.SayRandom("huge_damage", SpeechScenes.HugeDamage);
             }
 
             // 好感记账：统一走 OnPlayerHurt（每场封顶 +3）。

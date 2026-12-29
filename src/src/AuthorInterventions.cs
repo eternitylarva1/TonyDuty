@@ -157,6 +157,9 @@ internal static class AuthorInterventions
             }
             catch { return; }
 
+            // 怪物剩 1 血：轻量检查一次（有静态回合标记，不重复刷）
+            FavorTracker.PollCombatSpeech();
+
             if (_timeElderRound == round && plays >= TimeElderLimitCards)
             {
                 _timeElderRound = -1;

@@ -78,9 +78,8 @@ public static class TonySprite
     internal static void SayAfterCardRemoval()
     {
         if (TestMode.IsOn) return;
-        if (NRun.Instance is { } run && GodotObject.IsInstanceValid(run)
-            && Active.TryGetValue(run, out Flight? flight))
-            flight.QueueSpeech(PetSpeech.CardRemoved);
+        // 删牌吐槽是普通反应，走统一冷却（同类 22 秒/同句 25 秒），不要绕过。
+        SpeechDirector.Say("card_removed", PetSpeech.CardRemoved);
     }
 
     /// <summary>从任意地方排一句台词；气泡可见时才真正显示，不会打断战斗。</summary>
@@ -522,12 +521,21 @@ public static class TonySprite
             if (next.DistanceTo(_sprintTarget) < 6f * _uiScale) next = _sprintTarget;
             if (Fits(next, half, bounds, _obstacles)) _position = next;
         }
+        private double _lastInteractSayMs;
         private void Say(string key, bool force = false)
         {
             try
             {
                 // 主动提问的气泡带按钮，不能被普通台词顶掉。
                 if (_askShowing) return;
+                // 普通互动（点击/拖拽/落地/连点）共用 1.2 秒短冷却，避免连点刷屏；
+                // 强制台词与事件反馈仍可直通。
+                if (!force)
+                {
+                    double now = System.Environment.TickCount64;
+                    if (now - _lastInteractSayMs < 1200) return;
+                    _lastInteractSayMs = now;
+                }
                 InterruptJoke();
                 _speech?.Show(key);
             }
