@@ -76,16 +76,19 @@ internal static class TriggerPool
     /// <summary>按事件 id 给动机分类：好感高时帮助型权重升、低时捣乱型权重升。</summary>
     internal static EventNature NatureOf(string eventId) => eventId switch
     {
-        // 帮助型
-        "hand_slot" or "author_patch" or "energy_loan" or "shuffle_deck" or "hand_patch"
+        // 保护/支援玩家
+        "hand_slot" or "energy_loan" or "shuffle_deck" or "hand_patch"
             or "rest_backdoor" or "author_point" or "shop_open" or "potion_buy" or "shop_four"
             or "map_discount" or "map_bonfire" or "map_guide" or "card_reward_upgrade"
             or "reroll_hand" or "reroll_intent" or "reforge" or "author_gift" or "author_play"
-            or "deck_comment" or "number15" => EventNature.Help,
-        // 整蛊型
+            or "deck_comment" => EventNature.Help,
+        // 削怪：让怪更弱 = 帮玩家；「护短 / 帮敌人加甲」= 捣乱；「削个怪」不是捣乱。
+        "monster_chop" => EventNature.Help,
+        // 对玩家不利或纯整蛊
         "bowlbug_buff" or "find_item" or "time_elder" or "block15" or "author_tax"
             or "potion_sip" or "remove_offline" or "version_beta" or "infinite_patch"
-            or "monster_chop" => EventNature.Mischief,
+            or "author_patch" or "number15" => EventNature.Mischief,
+        // 作者补丁：降费加消耗 —— 名义上改牌、结果算「作者式平衡」，既不保证帮也不保证坑。
         _ => EventNature.Neutral
     };
 

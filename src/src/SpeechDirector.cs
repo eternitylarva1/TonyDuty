@@ -42,20 +42,26 @@ internal static class SpeechDirector
         _lastKey = key;
     }
 
-    /// <summary>随机抽一句（不重复上一句，同类冷却内不抽），通过后 SayKey。</summary>
+    /// <summary>随机抽一句：先按类别冷却粗筛，再逐个检查候选的完整冷却（同句冷却/上一句），只从可通过的候选里抽。</summary>
     internal static bool SayRandom(string category, IReadOnlyList<string> keys)
     {
         if (keys.Count == 0) return false;
         if (Random.Shared.Next(100) >= TonySettings.SpeechPercent) return false;
-        if (!Allowed(category, string.Empty, out _)) return false;
-        string picked = keys[Random.Shared.Next(keys.Count)];
-        if (picked == _lastKey && keys.Count > 1)
+
+        long now = Environment.TickCount64;
+        if (LastByCategory.TryGetValue(category, out long ct) && now - ct < CategoryCooldownMs) return false;
+
+        var allowed = new List<string>();
+        foreach (var key in keys)
         {
-            int index = -1;
-            for (int i = 0; i < keys.Count; i++)
-                if (keys[i] == picked) { index = i; break; }
-            picked = keys[(index + 1) % keys.Count];
+            if (string.IsNullOrEmpty(key)) continue;
+            if (key == _lastKey) continue;
+            if (LastByKey.TryGetValue(key, out long kt) && now - kt < KeyCooldownMs) continue;
+            if (!allowed.Contains(key)) allowed.Add(key);
         }
+        if (allowed.Count == 0) return false;
+
+        string picked = allowed[Random.Shared.Next(allowed.Count)];
         Mark(category, picked);
         TonySprite.SayKey(picked);
         return true;

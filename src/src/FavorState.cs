@@ -101,15 +101,17 @@ internal static class FavorState
         if (now - _lastCommentMs < CommentCooldownMs) return;
         _lastCommentMs = now;
         bool big = MathF.Abs(_pending) >= CommentThreshold * 2f;
+        int pendingSign = _pending > 0 ? 1 : (_pending < 0 ? -1 : 0);
         _pending = 0;
-        // 按档位挑语气：关系越好越热情，越差越冷。
+        // 按档位挑语气：关系越好越热情，越差越冷。方向看这一次的变化，不看当前好感。
         int tier = (int)Tier;
-        bool up = _value >= Start;
         string key;
-        if (up) key = big ? (tier >= 2 ? PetSpeech.FavorUpBig : PetSpeech.FavorUp)
-                          : tier >= 4 ? PetSpeech.FavorUpFavored : tier >= 3 ? PetSpeech.FavorUpFamiliar : PetSpeech.FavorUp;
-        else key = big ? (tier <= 1 ? PetSpeech.FavorDownBig : PetSpeech.FavorDown)
-                       : tier <= 0 ? PetSpeech.FavorDownBlocked : tier <= 1 ? PetSpeech.FavorDownDisappointed : PetSpeech.FavorDown;
+        if (pendingSign > 0)
+            key = big ? (tier >= 2 ? PetSpeech.FavorUpBig : PetSpeech.FavorUp)
+                      : tier >= 4 ? PetSpeech.FavorUpFavored : tier >= 3 ? PetSpeech.FavorUpFamiliar : PetSpeech.FavorUp;
+        else
+            key = big ? (tier <= 1 ? PetSpeech.FavorDownBig : PetSpeech.FavorDown)
+                      : tier <= 0 ? PetSpeech.FavorDownBlocked : tier <= 1 ? PetSpeech.FavorDownDisappointed : PetSpeech.FavorDown;
         TonySprite.SayKey(key);
     }
 
